@@ -1,10 +1,12 @@
-// Synthesised UI sounds (Web Audio API, no audio files). Browsers only allow audio after a user
-// gesture, so the AudioContext is created by unlock() on the first pointerdown/keydown.
-// Preference is stored in localStorage ("sfx" = "on" | "off"), default on.
+// 8-bit arcade sound chip (Web Audio API, no audio files): NES-style 12.5% / 25% pulse channels,
+// a triangle bass channel and crunchy 1-bit noise. Notes step like a sequencer (arpeggios, slides).
+// Browsers only allow audio after a user gesture, so the AudioContext is created by unlock() on the
+// first pointerdown/keydown. Preference is stored in localStorage ("sfx" = "on" | "off"), default on.
 
 let ctx: AudioContext | null = null;
 let out: GainNode | null = null;
 let noiseBuf: AudioBuffer | null = null;
+let pulses: Record<"p12" | "p25", PeriodicWave> | null = null;
 let on = true;
 let loaded = false;
 const listeners = new Set<() => void>();
@@ -15,6 +17,18 @@ function load() {
   on = localStorage.getItem("sfx") !== "off";
 }
 
+/** Pulse wave with the given duty cycle (Fourier series), the nasal sound of 8-bit consoles. */
+function pulse(c: AudioContext, duty: number) {
+  const n = 64;
+  const re = new Float32Array(n);
+  const im = new Float32Array(n);
+  for (let k = 1; k < n; k++) {
+    re[k] = Math.sin(2 * Math.PI * k * duty) / (Math.PI * k);
+    im[k] = (1 - Math.cos(2 * Math.PI * k * duty)) / (Math.PI * k);
+  }
+  return c.createPeriodicWave(re, im);
+}
+
 export function unlock() {
   load();
   if (!on) return;
@@ -23,9 +37,11 @@ export function unlock() {
     out = ctx.createGain();
     out.gain.value = 0.7;
     out.connect(ctx.createDynamicsCompressor()).connect(ctx.destination);
+    pulses = { p12: pulse(ctx, 0.125), p25: pulse(ctx, 0.25) };
+    // 1-bit noise held over 6 samples: the gritty "shhk" of a chip noise channel
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const d = noiseBuf.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    for (let i = 0; i < d.length; i++) d[i] = i % 6 ? d[i - 1] : Math.random() < 0.5 ? -1 : 1;
   }
   if (ctx.state === "suspended") void ctx.resume();
 }
@@ -70,52 +86,61 @@ function withCtx(fn: (c: AudioContext, o: GainNode) => void) {
   else if (gesture) void c.resume().then(() => fn(c, o));
 }
 
-type Tone = { f: number; to?: number; type?: OscillatorType; dur: number; vol: number; delay?: number; lp?: number };
-function tone(opts: Tone) {
-  withCtx((c, out) => playTone(c, out, opts));
+/**
+ * One chip voice. `f` is a note sequence stepped every `step` s (one entry = a single note);
+ * `to` slides the last note; `vib` adds vibrato (fraction of the pitch). Hard attack, flat hold,
+ * quick release, like a sound chip's volume envelope.
+ */
+type Chip = { f: number[]; step?: number; to?: number; wave?: "p12" | "p25" | "sq" | "tri"; vol: number; dur?: number; delay?: number; vib?: number };
+function chip(opts: Chip) {
+  withCtx((c, o) => playChip(c, o, opts));
 }
-function playTone(c: AudioContext, out: GainNode, { f, to, type = "sine", dur, vol, delay = 0, lp }: Tone) {
+function playChip(c: AudioContext, out: GainNode, { f, step = 0.05, to, wave = "p25", vol, dur = f.length * step, delay = 0, vib }: Chip) {
   const t = c.currentTime + delay;
   const o = c.createOscillator();
-  const g = c.createGain();
-  o.type = type;
-  o.frequency.setValueAtTime(f, t);
+  if (wave === "tri") o.type = "triangle";
+  else if (wave === "sq") o.type = "square";
+  else o.setPeriodicWave(pulses![wave]);
+  f.forEach((hz, i) => o.frequency.setValueAtTime(hz, t + i * step));
   if (to) o.frequency.exponentialRampToValueAtTime(to, t + dur);
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(vol, t + 0.006);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  let tail: AudioNode = o.connect(g);
-  if (lp) {
-    const flt = c.createBiquadFilter();
-    flt.frequency.value = lp;
-    tail = tail.connect(flt);
+  const g = c.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(vol, t + 0.003);
+  g.gain.setValueAtTime(vol, t + dur * 0.65);
+  g.gain.linearRampToValueAtTime(0, t + dur);
+  if (vib) {
+    const lfo = c.createOscillator();
+    const depth = c.createGain();
+    lfo.frequency.value = 7;
+    depth.gain.value = vib * f[0];
+    lfo.connect(depth).connect(o.frequency);
+    lfo.start(t);
+    lfo.stop(t + dur + 0.02);
   }
-  tail.connect(out);
+  o.connect(g).connect(out);
   o.start(t);
-  o.stop(t + dur + 0.03);
+  o.stop(t + dur + 0.02);
 }
 
-type Noise = { dur: number; vol: number; from: number; to: number; q?: number; delay?: number };
-function noise(opts: Noise) {
-  withCtx((c, out) => playNoise(c, out, opts));
+/** Noise channel: `rate` sweeps the noise pitch (low rumble ↔ bright hiss), chip style. */
+type Crunch = { dur: number; vol: number; rate?: [number, number]; delay?: number };
+function crunch(opts: Crunch) {
+  withCtx((c, o) => playCrunch(c, o, opts));
 }
-function playNoise(c: AudioContext, out: GainNode, { dur, vol, from, to, q = 1, delay = 0 }: Noise) {
+function playCrunch(c: AudioContext, out: GainNode, { dur, vol, rate = [1, 1], delay = 0 }: Crunch) {
   if (!noiseBuf) return;
   const t = c.currentTime + delay;
   const src = c.createBufferSource();
   src.buffer = noiseBuf;
-  const bp = c.createBiquadFilter();
-  bp.type = "bandpass";
-  bp.Q.value = q;
-  bp.frequency.setValueAtTime(from, t);
-  bp.frequency.exponentialRampToValueAtTime(to, t + dur);
+  src.loop = true;
+  src.playbackRate.setValueAtTime(rate[0], t);
+  src.playbackRate.exponentialRampToValueAtTime(rate[1], t + dur);
   const g = c.createGain();
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(vol, t + dur * 0.3);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  src.connect(bp).connect(g).connect(out);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.linearRampToValueAtTime(0, t + dur);
+  src.connect(g).connect(out);
   src.start(t);
-  src.stop(t + dur + 0.03);
+  src.stop(t + dur + 0.02);
 }
 
 // rate limits so fast pointer movement never machine-guns a sound
@@ -126,103 +151,116 @@ const gate = (k: string, ms: number) => {
   last[k] = now;
   return true;
 };
-const vary = (f: number) => f * (0.96 + Math.random() * 0.08); // tiny pitch jitter feels organic
-
-const key = (i: number) => {
-  const f = [523.25, 659.25, 783.99][i] ?? 600; // C5 E5 G5
-  tone({ f, type: "square", dur: 0.09, vol: 0.045, lp: 2400 });
-  tone({ f: f * 2, type: "square", dur: 0.08, vol: 0.03, delay: 0.06, lp: 2400 });
-  tone({ f: 150, to: 60, dur: 0.08, vol: 0.12 }); // mechanical thunk
-};
+/** MIDI note numbers → Hz (60 = C4, 72 = C5, 84 = C6). */
+const n = (...notes: number[]) => notes.map((x) => 440 * 2 ** ((x - 69) / 12));
+const pick = (xs: number[]) => xs[(Math.random() * xs.length) | 0];
+const thump = (delay = 0) => chip({ f: n(43), to: n(31)[0], wave: "tri", dur: 0.07, vol: 0.18, delay }); // triangle-channel kick
 
 export const sfx = {
-  /** soft tick when the pointer enters something interactive */
+  /** menu cursor blip when the pointer enters something interactive (random pentatonic note) */
   hover() {
-    if (gate("hover", 45)) tone({ f: vary(1250), to: 1500, type: "triangle", dur: 0.045, vol: 0.03 });
+    if (gate("hover", 45)) chip({ f: n(pick([88, 91, 93, 95, 98])), wave: "p12", dur: 0.03, vol: 0.025 });
   },
-  /** bubbly pop on press */
+  /** menu "select": two-step blip + noise click */
   click() {
-    tone({ f: 720, to: 140, dur: 0.09, vol: 0.15 });
-    noise({ dur: 0.025, vol: 0.04, from: 3200, to: 2800, q: 2 });
+    chip({ f: n(84, 91), step: 0.035, wave: "p25", vol: 0.05 });
+    crunch({ dur: 0.025, vol: 0.05, rate: [1.6, 1.6] });
   },
-  prev: () => key(0),
-  select: () => key(1),
-  next: () => key(2),
-  /** tiny high tick for scrubbing / bursts */
+  /** console keys: down step, confirm arpeggio, up step, each with a mechanical thump */
+  prev() {
+    chip({ f: n(79, 72), step: 0.045, wave: "p25", vol: 0.05 });
+    thump();
+  },
+  select() {
+    chip({ f: n(72, 76, 79, 84), step: 0.03, wave: "p25", vol: 0.05 });
+    thump();
+  },
+  next() {
+    chip({ f: n(72, 79), step: 0.045, wave: "p25", vol: 0.05 });
+    thump();
+  },
+  /** tiny high tick for scrubbing / chips */
   tick() {
-    if (gate("tick", 25)) tone({ f: vary(2100), dur: 0.02, vol: 0.03 });
+    if (gate("tick", 25)) chip({ f: n(100), wave: "p12", dur: 0.018, vol: 0.022 });
   },
+  /** combo counter: rapid rising run */
   burst() {
-    for (let k = 0; k < 8; k++) tone({ f: vary(1700 + k * 90), dur: 0.02, vol: 0.03, delay: k * 0.045 });
+    chip({ f: n(84, 86, 88, 91, 93, 96, 98, 100), step: 0.035, wave: "p12", vol: 0.03 });
   },
+  /** coin in the slot: short high pair, second note rings out */
   coin() {
-    tone({ f: 987.77, type: "square", dur: 0.08, vol: 0.045, lp: 4000 });
-    tone({ f: 1318.5, type: "square", dur: 0.35, vol: 0.045, delay: 0.08, lp: 4000 });
+    chip({ f: n(83, 88), step: 0.07, dur: 0.45, wave: "p25", vol: 0.05 });
   },
   drop() {
-    tone({ f: 260, to: 90, dur: 0.14, vol: 0.17 });
-    noise({ dur: 0.04, vol: 0.05, from: 1800, to: 900 });
+    chip({ f: n(79), to: n(55)[0], wave: "p25", dur: 0.15, vol: 0.045 });
+    crunch({ dur: 0.06, vol: 0.08, rate: [0.4, 0.2] });
   },
+  /** level up: major run over a triangle bass */
   success() {
-    [1046.5, 1318.5, 1568].forEach((f, k) => tone({ f, type: "triangle", dur: 0.24, vol: 0.05, delay: k * 0.07 }));
+    chip({ f: n(72, 76, 79, 84, 88, 91, 96), step: 0.045, dur: 0.45, wave: "p25", vol: 0.04 });
+    chip({ f: n(48, 55, 60), step: 0.1, dur: 0.4, wave: "tri", vol: 0.12 });
   },
   shimmer() {
-    if (gate("shimmer", 300)) [1568, 2093, 2637].forEach((f, k) => tone({ f, type: "triangle", dur: 0.12, vol: 0.02, delay: k * 0.035 }));
+    if (gate("shimmer", 300)) chip({ f: n(96, 100, 103, 108), step: 0.03, wave: "p12", vol: 0.02 });
   },
+  /** noise sweep from rumble to hiss */
   whoosh() {
-    if (gate("whoosh", 200)) noise({ dur: 0.3, vol: 0.1, from: 300, to: 2600, q: 0.8 });
+    if (gate("whoosh", 200)) crunch({ dur: 0.3, vol: 0.06, rate: [0.25, 2.5] });
   },
+  /** charging up: long pulse slide with vibrato */
   rise() {
-    if (gate("rise", 400)) tone({ f: 180, to: 720, type: "triangle", dur: 0.9, vol: 0.025 });
+    if (gate("rise", 400)) chip({ f: n(48), to: n(84)[0], wave: "p25", dur: 0.9, vol: 0.025, vib: 0.02 });
   },
   search() {
-    [659.25, 783.99, 987.77].forEach((f, k) => tone({ f, type: "square", dur: 0.06, vol: 0.03, delay: k * 0.06, lp: 3000 }));
+    chip({ f: n(76, 79, 83, 79, 76, 83), step: 0.05, wave: "p12", vol: 0.03 });
   },
-  /** camera dives into the CRT: low thoom + static */
+  /** camera dives into the CRT: warp-down sweep + triangle drop + falling noise */
   crt() {
-    tone({ f: 90, to: 42, dur: 0.5, vol: 0.2 });
-    noise({ dur: 0.4, vol: 0.06, from: 6000, to: 700, q: 0.5 });
+    chip({ f: n(96), to: n(36)[0], wave: "sq", dur: 0.5, vol: 0.03 });
+    chip({ f: n(36), to: n(24)[0], wave: "tri", dur: 0.5, vol: 0.18 });
+    crunch({ dur: 0.45, vol: 0.05, rate: [3, 0.3] });
   },
-  /** chunky wall switch, then everything powers down */
+  /** switch, then a power-down: falling steps over a sinking bass */
   lightsOff() {
     switchClick();
-    tone({ f: 420, to: 48, type: "sawtooth", dur: 0.8, vol: 0.045, delay: 0.05, lp: 1400 });
-    noise({ dur: 0.6, vol: 0.05, from: 3200, to: 200, q: 0.6, delay: 0.05 });
+    chip({ f: n(84, 81, 78, 75, 72, 69, 66, 63, 60, 57), step: 0.055, wave: "p25", vol: 0.04, delay: 0.05 });
+    chip({ f: n(48), to: n(24)[0], wave: "tri", dur: 0.6, vol: 0.15, delay: 0.05 });
   },
-  /** switch, then a fluorescent tube stutters on: tick… tick… hum */
+  /** switch, a couple of flicker ticks, then a power-up run */
   lightsOn() {
     switchClick();
-    [0.08, 0.16, 0.3].forEach((d) => noise({ dur: 0.02, vol: 0.12, from: 4500, to: 4000, q: 3, delay: d }));
-    tone({ f: 100, type: "square", dur: 0.9, vol: 0.025, delay: 0.3, lp: 500 });
-    tone({ f: 1318.5, type: "triangle", dur: 0.25, vol: 0.03, delay: 0.32 });
+    [0.07, 0.14].forEach((d) => crunch({ dur: 0.02, vol: 0.1, rate: [2.2, 2.2], delay: d }));
+    chip({ f: n(60, 64, 67, 72, 76, 79, 84, 88, 91, 96), step: 0.04, wave: "p25", vol: 0.04, delay: 0.2 });
+    chip({ f: n(36, 43, 48), step: 0.12, dur: 0.45, wave: "tri", vol: 0.12, delay: 0.2 });
   },
-  /** springy bobble antenna */
+  /** springy antenna: jump slide up, wobbly slide down */
   boing() {
-    tone({ f: 180, to: 560, dur: 0.16, vol: 0.12 });
-    tone({ f: 560, to: 260, dur: 0.35, vol: 0.08, delay: 0.14 });
-    tone({ f: 300, to: 420, dur: 0.2, vol: 0.04, delay: 0.42 });
+    chip({ f: n(60), to: n(84)[0], wave: "p25", dur: 0.12, vol: 0.05 });
+    chip({ f: n(84), to: n(67)[0], wave: "p25", dur: 0.25, vol: 0.035, delay: 0.12, vib: 0.03 });
   },
-  /** ball chain + metal tag */
+  /** ball chain + tag: item-pickup twinkle */
   jingle() {
-    for (let k = 0; k < 6; k++) tone({ f: vary(3200 + (k % 3) * 900), type: "triangle", dur: 0.12, vol: 0.025, delay: k * 0.05 + Math.random() * 0.03 });
+    chip({ f: n(96, 100, 103, 100, 96, 103), step: 0.04, wave: "p12", vol: 0.025 });
   },
-  /** cartridge slams home */
+  /** cartridge slams home: noise thud, bass kick, confirm blip */
   chunk() {
-    tone({ f: 130, to: 48, dur: 0.14, vol: 0.25 });
-    noise({ dur: 0.08, vol: 0.09, from: 900, to: 300 });
-    tone({ f: 1568, type: "square", dur: 0.05, vol: 0.02, delay: 0.1, lp: 3000 });
+    crunch({ dur: 0.1, vol: 0.12, rate: [0.5, 0.2] });
+    chip({ f: n(36), to: n(24)[0], wave: "tri", dur: 0.12, vol: 0.22 });
+    chip({ f: n(84, 96), step: 0.04, wave: "p12", vol: 0.025, delay: 0.1 });
   },
-  /** PARTY MODE */
+  /** PARTY MODE: lead run + held finish with vibrato, harmony and bass */
   fanfare() {
-    [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5].forEach((f, k) =>
-      tone({ f, type: "square", dur: k === 5 ? 0.5 : 0.11, vol: 0.04, delay: k * 0.1, lp: 3200 }),
-    );
+    chip({ f: n(72, 76, 79, 84), step: 0.09, wave: "p25", vol: 0.045 });
+    chip({ f: n(79, 84), step: 0.12, dur: 0.6, wave: "p25", vol: 0.045, delay: 0.36, vib: 0.015 });
+    chip({ f: n(64, 67, 72, 76, 72, 76), step: 0.12, dur: 0.96, wave: "p12", vol: 0.02 });
+    chip({ f: n(48, 55, 48, 55, 60), step: 0.18, dur: 0.96, wave: "tri", vol: 0.14 });
   },
 };
 
+/** chunky switch: noise snap + triangle kick */
 function switchClick() {
-  noise({ dur: 0.03, vol: 0.18, from: 2600, to: 2200, q: 2 });
-  tone({ f: 95, to: 50, dur: 0.07, vol: 0.2 });
+  crunch({ dur: 0.03, vol: 0.14, rate: [2, 2] });
+  thump();
 }
 
 export type SfxName = keyof typeof sfx;
