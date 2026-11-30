@@ -183,6 +183,46 @@ export const sfx = {
     tone({ f: 90, to: 42, dur: 0.5, vol: 0.2 });
     noise({ dur: 0.4, vol: 0.06, from: 6000, to: 700, q: 0.5 });
   },
+  /** chunky wall switch, then everything powers down */
+  lightsOff() {
+    switchClick();
+    tone({ f: 420, to: 48, type: "sawtooth", dur: 0.8, vol: 0.045, delay: 0.05, lp: 1400 });
+    noise({ dur: 0.6, vol: 0.05, from: 3200, to: 200, q: 0.6, delay: 0.05 });
+  },
+  /** switch, then a fluorescent tube stutters on: tick… tick… hum */
+  lightsOn() {
+    switchClick();
+    [0.08, 0.16, 0.3].forEach((d) => noise({ dur: 0.02, vol: 0.12, from: 4500, to: 4000, q: 3, delay: d }));
+    tone({ f: 100, type: "square", dur: 0.9, vol: 0.025, delay: 0.3, lp: 500 });
+    tone({ f: 1318.5, type: "triangle", dur: 0.25, vol: 0.03, delay: 0.32 });
+  },
+  /** springy bobble antenna */
+  boing() {
+    tone({ f: 180, to: 560, dur: 0.16, vol: 0.12 });
+    tone({ f: 560, to: 260, dur: 0.35, vol: 0.08, delay: 0.14 });
+    tone({ f: 300, to: 420, dur: 0.2, vol: 0.04, delay: 0.42 });
+  },
+  /** ball chain + metal tag */
+  jingle() {
+    for (let k = 0; k < 6; k++) tone({ f: vary(3200 + (k % 3) * 900), type: "triangle", dur: 0.12, vol: 0.025, delay: k * 0.05 + Math.random() * 0.03 });
+  },
+  /** cartridge slams home */
+  chunk() {
+    tone({ f: 130, to: 48, dur: 0.14, vol: 0.25 });
+    noise({ dur: 0.08, vol: 0.09, from: 900, to: 300 });
+    tone({ f: 1568, type: "square", dur: 0.05, vol: 0.02, delay: 0.1, lp: 3000 });
+  },
+  /** PARTY MODE */
+  fanfare() {
+    [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5].forEach((f, k) =>
+      tone({ f, type: "square", dur: k === 5 ? 0.5 : 0.11, vol: 0.04, delay: k * 0.1, lp: 3200 }),
+    );
+  },
 };
+
+function switchClick() {
+  noise({ dur: 0.03, vol: 0.18, from: 2600, to: 2200, q: 2 });
+  tone({ f: 95, to: 50, dur: 0.07, vol: 0.2 });
+}
 
 export type SfxName = keyof typeof sfx;

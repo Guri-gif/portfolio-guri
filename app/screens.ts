@@ -177,6 +177,34 @@ const leads: Scene = (c, t, f) => {
 
 const SCENES: Scene[] = [flights, crm, wallet, leads];
 
+/** PARTY MODE overlay: rainbow sweep, falling pixel confetti and a bouncing 1UP!. */
+function party(c: CanvasRenderingContext2D, t: number, f: Fonts, k: number) {
+  c.save();
+  c.globalAlpha = k;
+  c.globalCompositeOperation = "screen";
+  const g = c.createLinearGradient(0, 0, SW, 0);
+  for (let i = 0; i <= 6; i++) g.addColorStop(i / 6, `hsla(${(i * 60 + t * 220) % 360},100%,55%,0.35)`);
+  c.fillStyle = g;
+  c.fillRect(0, 0, SW, SH);
+  c.globalCompositeOperation = "source-over";
+  for (let i = 0; i < 46; i++) {
+    const x = (i * 97 + Math.sin(t * 2 + i) * 30 + 2000) % SW;
+    const y = ((i * 53 + t * (160 + (i % 5) * 40)) % (SH + 40)) - 20;
+    c.fillStyle = `hsl(${(i * 37 + t * 200) % 360},100%,60%)`;
+    c.fillRect(x, y, 12, 12);
+  }
+  const s = 1 + Math.sin(t * 10) * 0.08;
+  c.translate(SW / 2, SH / 2 + Math.sin(t * 6) * 18);
+  c.scale(s, s);
+  c.textAlign = "center";
+  c.font = `150px ${f.pixel}`;
+  c.fillStyle = "#000";
+  c.fillText("1UP!", 8, 58);
+  c.fillStyle = `hsl(${(t * 300) % 360},100%,62%)`;
+  c.fillText("1UP!", 0, 50);
+  c.restore();
+}
+
 export function drawScreen(
   c: CanvasRenderingContext2D,
   index: number,
@@ -184,13 +212,14 @@ export function drawScreen(
   f: Fonts,
   pointer: { x: number; y: number } | null, // uv on the screen, 0..1
   glitch: number, // 0..1, right after switching project
+  arcade: { credits: number; coinFlash: number; party: number; idle: boolean }, // party 0..1 (fades out)
 ) {
   const p = projects[index];
   c.textBaseline = "alphabetic";
   c.fillStyle = "#141414";
   c.fillRect(0, 0, SW, SH);
 
-  // header
+  // header: title, project index, credit counter
   c.fillStyle = "#fff";
   c.font = `64px ${f.pixel}`;
   c.fillText(`${p.screen}.`, 56, 112);
@@ -200,16 +229,29 @@ export function drawScreen(
   c.fillStyle = DIM;
   c.textAlign = "right";
   c.fillText(`0${index + 1}/0${projects.length}`, SW - 56, 100);
+  c.font = `22px ${f.pixel}`;
+  c.fillStyle = arcade.coinFlash > 0 && Math.floor(t * 12) % 2 ? ORANGE : DIM;
+  c.fillText(`CREDIT ${String(arcade.credits).padStart(2, "0")}`, SW - 56, 136);
   c.textAlign = "left";
 
   SCENES[index](c, t, f);
 
-  // footer: caption + blinking block cursor
-  c.font = `26px ${f.mono}`;
-  c.fillStyle = "rgba(255,255,255,0.75)";
-  const cap = `> ${p.name} · ${p.metric}`;
-  c.fillText(cap, 56, 630);
-  if (Math.floor(t * 2) % 2) c.fillRect(56 + c.measureText(cap).width + 8, 608, 14, 26);
+  // footer: caption + blinking block cursor, or an INSERT COIN nag when idle
+  if (arcade.idle) {
+    if (Math.floor(t * 2) % 2) {
+      c.font = `30px ${f.pixel}`;
+      c.fillStyle = ORANGE;
+      c.fillText("INSERT COIN ◂", 56, 632);
+    }
+  } else {
+    c.font = `26px ${f.mono}`;
+    c.fillStyle = "rgba(255,255,255,0.75)";
+    const cap = `> ${p.name} · ${p.metric}`;
+    c.fillText(cap, 56, 630);
+    if (Math.floor(t * 2) % 2) c.fillRect(56 + c.measureText(cap).width + 8, 608, 14, 26);
+  }
+
+  if (arcade.party > 0) party(c, t, f, arcade.party);
 
   // pointer glow
   if (pointer) {
@@ -235,10 +277,11 @@ export function drawScreen(
 
   // glitch: shear random horizontal slices
   if (glitch > 0) {
+    const q = c.getTransform().a; // canvas may be supersampled; source rect is in real pixels
     for (let i = 0; i < 8; i++) {
       const y = Math.random() * SH;
       const h = 8 + Math.random() * 40;
-      c.drawImage(c.canvas, 0, y, SW, h, (Math.random() - 0.5) * 120 * glitch, y, SW, h);
+      c.drawImage(c.canvas, 0, y * q, SW * q, h * q, (Math.random() - 0.5) * 120 * glitch, y, SW, h);
     }
     c.fillStyle = `rgba(251,85,0,${0.15 * glitch})`;
     c.fillRect(0, 0, SW, SH);

@@ -5,7 +5,7 @@
 //   data-scramble        text decodes through random glyphs on hover / when scrolled into view
 //   data-tilt            3D tilt toward the cursor + spotlight (sets --mx/--my)
 //   data-spot            spotlight only
-//   data-cursor="Label"  custom cursor shows a label over this element
+//   data-cursor="Label"  custom cursor shows a label over this element ("hand" = pixel grab hand)
 //   data-marquee         track loops horizontally, speed follows scroll velocity
 //   data-proximity       letters ([data-letter]) thicken and lift near the cursor
 // Plus an ASCII glyph trail behind the cursor (fine pointers, motion allowed).
@@ -15,6 +15,7 @@ import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import Lenis from "lenis";
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { FIST, OPEN, Sprite } from "./pixel";
 import { sfx, soundStore, unlock, type SfxName } from "./sound";
 
 /** things that click / tick (data-sfx="name" swaps the click for that sound, "" silences it) */
@@ -29,7 +30,7 @@ function SoundToggle() {
       data-sfx=""
       aria-pressed={on}
       aria-label={on ? "Mute sound effects" : "Turn on sound effects"}
-      className="fixed right-4 bottom-4 z-50 flex items-center gap-2 rounded-full bg-black/30 px-3 py-2 font-mono text-[11px] text-white backdrop-blur-md"
+      className="fixed right-4 bottom-20 z-50 flex items-center gap-2 rounded-full bg-black/30 dark:bg-white/10 sm:bottom-4 px-3 py-2 font-mono text-[11px] text-white backdrop-blur-md"
     >
       <span className="flex h-3 items-end gap-0.5">
         {[0, 1, 2, 3].map((k) => (
@@ -68,6 +69,7 @@ export function Fx() {
   const dot = useRef<HTMLDivElement>(null);
   const ring = useRef<HTMLDivElement>(null);
   const label = useRef<HTMLDivElement>(null);
+  const hand = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const trail = useRef<HTMLCanvasElement>(null);
 
@@ -123,8 +125,8 @@ export function Fx() {
     if (fine) {
       document.documentElement.classList.add("has-cursor");
       off.push(() => document.documentElement.classList.remove("has-cursor"));
-      const dx = gsap.quickTo(dot.current, "x", { duration: 0.08 });
-      const dy = gsap.quickTo(dot.current, "y", { duration: 0.08 });
+      const dx = gsap.quickTo([dot.current, hand.current], "x", { duration: 0.08 });
+      const dy = gsap.quickTo([dot.current, hand.current], "y", { duration: 0.08 });
       const rx = gsap.quickTo([ring.current, label.current], "x", { duration: 0.45, ease: "power3" });
       const ry = gsap.quickTo([ring.current, label.current], "y", { duration: 0.45, ease: "power3" });
       let magnet: HTMLElement | null = null;
@@ -135,8 +137,11 @@ export function Fx() {
         if (next === mode) return;
         mode = next;
         label.current!.textContent = text;
-        gsap.to(ring.current, { scale: next === "label" ? 2.6 : next === "hover" ? 1.8 : 1, opacity: next === "label" ? 0 : 1, duration: 0.3 });
+        const grab = next === "hand";
+        gsap.to(ring.current, { scale: next === "label" ? 2.6 : next === "hover" ? 1.8 : 1, opacity: next === "label" || grab ? 0 : 1, duration: 0.3 });
         gsap.to(label.current, { scale: next === "label" ? 1 : 0, duration: 0.3, ease: "back.out(2)" });
+        gsap.to(hand.current, { scale: grab ? 1 : 0, duration: 0.25, ease: "back.out(2)" });
+        gsap.to(dot.current, { opacity: grab ? 0 : 1, duration: 0.2 });
       };
 
       // ASCII glyph trail: one canvas, particles flicker through glyphs, drift and fade.
@@ -151,7 +156,7 @@ export function Fx() {
       };
       fit();
       addEventListener("resize", fit);
-      const mono = getComputedStyle(document.documentElement).getPropertyValue("--font-geist-mono");
+      const mono = getComputedStyle(document.documentElement).getPropertyValue("--font-pixelify");
       const TRAIL = "@A0D:.\\/|*#%&$<>+=";
       const glyph = () => TRAIL[(Math.random() * TRAIL.length) | 0];
       type P = { x: number; y: number; vx: number; vy: number; born: number; ch: string };
@@ -209,7 +214,7 @@ export function Fx() {
         const t = e.target as Element;
 
         const labelled = t.closest<HTMLElement>("[data-cursor]");
-        if (labelled) setMode("label", labelled.dataset.cursor);
+        if (labelled) setMode(labelled.dataset.cursor === "hand" ? "hand" : "label", labelled.dataset.cursor);
         // the 3D keys set body cursor to pointer while hovered
         else if (t.closest("a,button,[draggable=true]") || document.body.style.cursor === "pointer") setMode("hover");
         else setMode("");
@@ -243,7 +248,8 @@ export function Fx() {
           const k = Math.max(0, 1 - d / 320).toFixed(2);
           if (l.dataset.k === k) return;
           l.dataset.k = k;
-          gsap.to(l, { fontWeight: 600 + +k * 300, y: -k * 18, color: +k > 0.6 ? "#fb5500" : "#0a0a0a", duration: 0.35, overwrite: "auto" });
+          l.toggleAttribute("data-hot", +k > 0.6); // colour comes from CSS, so it follows the theme
+          gsap.to(l, { fontWeight: 600 + +k * 300, y: -k * 18, duration: 0.35, overwrite: "auto" });
         });
       });
 
@@ -254,8 +260,14 @@ export function Fx() {
         const hit = t.closest(`${PRESSABLE},[data-scramble]`);
         if (hit && !hit.contains(e.relatedTarget as Node)) sfx.hover();
       });
-      on("pointerdown", () => gsap.to(dot.current, { scale: 2.5, duration: 0.15 }));
-      on("pointerup", () => gsap.to(dot.current, { scale: 1, duration: 0.3, ease: "back.out(3)" }));
+      on("pointerdown", () => {
+        gsap.to(dot.current, { scale: 2.5, duration: 0.15 });
+        hand.current!.dataset.grab = "";
+      });
+      on("pointerup", () => {
+        gsap.to(dot.current, { scale: 1, duration: 0.3, ease: "back.out(3)" });
+        delete hand.current!.dataset.grab;
+      });
     }
 
     // sound: audio unlocks on the first gesture; presses pop, or play their data-sfx sound
@@ -275,11 +287,15 @@ export function Fx() {
   return (
     <>
       <SoundToggle />
-      <div ref={bar} className="pointer-events-none fixed inset-x-0 top-0 z-[70] h-0.5 origin-left scale-x-0 bg-orange" />
+      <div ref={bar} className="pointer-events-none fixed inset-x-0 top-0 z-[70] h-1.5 origin-left scale-x-0 bg-[repeating-linear-gradient(90deg,var(--color-orange)_0_12px,transparent_12px_16px)]" />
       {/* orange glyph trail (no blend mode, so it stays brand orange everywhere) */}
       <canvas ref={trail} aria-hidden className="cursor-el pointer-events-none fixed inset-0 z-[79] h-full w-full" />
       <div ref={ring} className="cursor-el pointer-events-none fixed top-0 left-0 z-[80] -mt-5 -ml-5 size-10 rounded-full border border-white mix-blend-difference" />
       <div ref={label} className="cursor-el pointer-events-none fixed top-0 left-0 z-[80] -mt-11 -ml-11 grid size-22 scale-0 place-items-center rounded-full bg-orange text-xs font-medium tracking-wide text-white uppercase" />
+      <div ref={hand} aria-hidden className="group/hand cursor-el pointer-events-none fixed top-0 left-0 z-[82] -mt-4.5 -ml-4.5 size-9 scale-0 drop-shadow-[2px_2px_0_#fb5500]">
+        <Sprite art={OPEN} className="size-full animate-[tug_1.1s_ease-in-out_infinite] group-data-[grab]/hand:hidden" />
+        <Sprite art={FIST} className="hidden size-full group-data-[grab]/hand:block" />
+      </div>
       <div ref={dot} className="cursor-el pointer-events-none fixed top-0 left-0 z-[81] -mt-1 -ml-1 size-2 rounded-full bg-white mix-blend-difference" />
     </>
   );

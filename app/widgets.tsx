@@ -25,7 +25,7 @@ function useInView<T extends Element>() {
   return [ref, seen] as const;
 }
 
-function useCountUp(target: number) {
+export function useCountUp(target: number) {
   const [v, setV] = useState(target);
   const cur = useRef(target);
   useEffect(() => {
@@ -57,8 +57,8 @@ function Gauge() {
       sfx.rise();
       setRun((r) => r + 1);
     }}>
-      <circle cx="70" cy="70" r="64" fill="none" stroke="#d4d4d4" strokeDasharray="1 5" className="origin-center animate-[spin_24s_linear_infinite] [transform-box:fill-box]" />
-      <circle cx="70" cy="70" r="52" fill="none" stroke="#f1f0ec" strokeWidth="12" />
+      <circle cx="70" cy="70" r="64" fill="none" strokeDasharray="1 5" className="stroke-neutral-300 origin-center animate-[spin_24s_linear_infinite] [transform-box:fill-box]" />
+      <circle cx="70" cy="70" r="52" fill="none" strokeWidth="12" className="stroke-card" />
       {seen && (
         <circle
           key={run}
@@ -158,9 +158,9 @@ function Spark() {
       )}
       {h && hover !== null && (
         <g>
-          <line x1={h[0]} x2={h[0]} y1={0} y2={H} stroke="#0a0a0a" strokeDasharray="2 3" />
-          <circle cx={h[0]} cy={h[1]} r="5" fill="#0a0a0a" />
-          <text x={Math.min(Math.max(h[0], 30), W - 30)} y={H + 18} textAnchor="middle" className="fill-ink font-mono text-[11px]">
+          <line x1={h[0]} x2={h[0]} y1={0} y2={H} strokeDasharray="2 3" className="stroke-fg" />
+          <circle cx={h[0]} cy={h[1]} r="5" className="fill-fg" />
+          <text x={Math.min(Math.max(h[0], 30), W - 30)} y={H + 18} textAnchor="middle" className="fill-fg font-mono text-[11px]">
             wk {hover + 1} · +{WEEKS[hover]}%
           </text>
         </g>
@@ -247,8 +247,8 @@ function ApiDedupe() {
   }, []);
   const chip = "absolute top-1/2 -translate-y-1/2 rounded-md px-2 py-1 font-mono text-[10px] shadow-sm";
   return (
-    <button onClick={() => spawn(next, setReqs, 8)} data-sfx="burst" data-cursor="Burst" className="relative block h-32 w-full text-ink" aria-label="Send a burst of requests">
-      <span className="absolute inset-x-[8%] top-1/2 h-px bg-ink/15" />
+    <button onClick={() => spawn(next, setReqs, 8)} data-sfx="burst" data-cursor="Burst" className="relative block h-32 w-full text-fg" aria-label="Send a burst of requests">
+      <span className="absolute inset-x-[8%] top-1/2 h-px bg-fg/15" />
       {reqs.map((r) => (
         <span
           key={r.id}
@@ -256,13 +256,13 @@ function ApiDedupe() {
             setReqs((x) => x.filter((y) => y.id !== r.id));
             if (r.hit) setSaved((s) => s + 1);
           }}
-          className={`absolute top-1/2 -mt-1 size-2 rounded-full ${r.hit ? "bg-orange" : "bg-ink"}`}
+          className={`absolute top-1/2 -mt-1 size-2 rounded-full ${r.hit ? "bg-orange" : "bg-fg"}`}
           style={{ animation: `${r.hit ? "hit" : "miss"} 1.1s ease-in forwards` }}
         />
       ))}
-      <span className={`${chip} left-0 bg-white`}>UI</span>
+      <span className={`${chip} left-0 bg-white text-ink`}>UI</span>
       <span className={`${chip} left-1/2 -translate-x-1/2 bg-orange text-white`}>CACHE</span>
-      <span className={`${chip} right-0 bg-white`}>API</span>
+      <span className={`${chip} right-0 bg-white text-ink`}>API</span>
       <span className="absolute bottom-0 left-0 font-mono text-[10px]">
         calls saved: <b className="tabular-nums">{saved}</b>
       </span>
