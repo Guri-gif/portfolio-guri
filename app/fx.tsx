@@ -8,7 +8,7 @@
 //   data-cursor="Label"  custom cursor shows a label over this element ("hand" = pixel grab hand)
 //   data-marquee         track loops horizontally, speed follows scroll velocity
 //   data-proximity       letters ([data-letter]) thicken and lift near the cursor
-// Plus an ASCII glyph trail behind the cursor (fine pointers, motion allowed).
+// Plus a pixel reticle cursor and an 8-bit spark trail behind it (fine pointers, motion allowed).
 // Plus Lenis smooth scroll (synced to GSAP ScrollTrigger) and a scroll progress bar.
 
 import gsap from "gsap";
@@ -138,14 +138,21 @@ export function Fx() {
         mode = next;
         label.current!.textContent = text;
         const grab = next === "hand";
-        gsap.to(ring.current, { scale: next === "label" ? 2.6 : next === "hover" ? 1.8 : 1, opacity: next === "label" || grab ? 0 : 1, duration: 0.3 });
+        // reticle "locks on" to interactive things: brackets snap in with a quarter spin
+        gsap.to(ring.current, {
+          scale: next === "label" ? 2.6 : next === "hover" ? 0.7 : 1,
+          rotate: next === "hover" ? 90 : 0,
+          opacity: next === "label" || grab ? 0 : 1,
+          duration: 0.25,
+          ease: "back.out(2.5)",
+        });
         gsap.to(label.current, { scale: next === "label" ? 1 : 0, duration: 0.3, ease: "back.out(2)" });
         gsap.to(hand.current, { scale: grab ? 1 : 0, duration: 0.25, ease: "back.out(2)" });
         gsap.to(dot.current, { opacity: grab ? 0 : 1, duration: 0.2 });
       };
 
-      // ASCII glyph trail: one canvas, particles flicker through glyphs, drift and fade.
-      // The rAF loop only runs while particles are alive.
+      // 8-bit spark trail: chunky squares snapped to a 3px grid pop up, fall with gravity, shrink in
+      // steps and flip orange → yellow as they burn out. The rAF loop only runs while sparks are alive.
       const cv = trail.current!;
       const ctx = cv.getContext("2d")!;
       const fit = () => {
@@ -156,46 +163,43 @@ export function Fx() {
       };
       fit();
       addEventListener("resize", fit);
-      const mono = getComputedStyle(document.documentElement).getPropertyValue("--font-pixelify");
-      const TRAIL = "@A0D:.\\/|*#%&$<>+=";
-      const glyph = () => TRAIL[(Math.random() * TRAIL.length) | 0];
-      type P = { x: number; y: number; vx: number; vy: number; born: number; ch: string };
+      const PX = 3;
+      const snap = (v: number) => Math.round(v / PX) * PX;
+      type P = { x: number; y: number; vx: number; vy: number; born: number; s: number };
       const ps: P[] = [];
       let lastX = -99;
       let lastY = -99;
       let raf = 0;
       const draw = (now: number) => {
         ctx.clearRect(0, 0, innerWidth, innerHeight);
-        ctx.font = `11px ${mono}`;
-        ctx.fillStyle = "#fb5500";
         for (let i = ps.length - 1; i >= 0; i--) {
           const p = ps[i];
-          const age = (now - p.born) / 750;
+          const age = (now - p.born) / 650;
           if (age >= 1) {
             ps.splice(i, 1);
             continue;
           }
+          p.vy += 0.09; // gravity
           p.x += p.vx;
           p.y += p.vy;
-          if (Math.random() < 0.18) p.ch = glyph(); // flicker
-          ctx.globalAlpha = 1 - age * age;
-          ctx.fillText(p.ch, p.x, p.y);
+          const w = PX * Math.max(1, Math.ceil(p.s * (1 - age))); // shrinks 3 → 2 → 1 cells, no smooth fade
+          ctx.fillStyle = age < 0.45 ? "#fb5500" : "#f2c230";
+          ctx.fillRect(snap(p.x) - w / 2, snap(p.y) - w / 2, w, w);
         }
-        ctx.globalAlpha = 1;
         raf = ps.length ? requestAnimationFrame(draw) : 0;
       };
       const spawnTrail = (x: number, y: number) => {
-        if (reduce || Math.hypot(x - lastX, y - lastY) < 7) return;
+        if (reduce || Math.hypot(x - lastX, y - lastY) < 8) return;
         lastX = x;
         lastY = y;
         for (let k = 0; k < 2; k++)
           ps.push({
-            x: x + (Math.random() - 0.5) * 14,
-            y: y + (Math.random() - 0.5) * 14 + 10,
-            vx: (Math.random() - 0.5) * 0.5,
-            vy: 0.15 + Math.random() * 0.35,
+            x: x + (Math.random() - 0.5) * 12,
+            y: y + (Math.random() - 0.5) * 12 + 6,
+            vx: (Math.random() - 0.5) * 1.4,
+            vy: -0.5 - Math.random() * 0.9, // pop up, then fall
             born: performance.now(),
-            ch: glyph(),
+            s: Math.random() < 0.5 ? 2 : 3,
           });
         if (ps.length > 160) ps.splice(0, ps.length - 160);
         if (!raf) raf = requestAnimationFrame(draw);
@@ -288,15 +292,23 @@ export function Fx() {
     <>
       <SoundToggle />
       <div ref={bar} className="pointer-events-none fixed inset-x-0 top-0 z-[70] h-1.5 origin-left scale-x-0 bg-[repeating-linear-gradient(90deg,var(--color-orange)_0_12px,transparent_12px_16px)]" />
-      {/* orange glyph trail (no blend mode, so it stays brand orange everywhere) */}
+      {/* 8-bit spark trail (no blend mode, so it stays brand orange everywhere) */}
       <canvas ref={trail} aria-hidden className="cursor-el pointer-events-none fixed inset-0 z-[79] h-full w-full" />
-      <div ref={ring} className="cursor-el pointer-events-none fixed top-0 left-0 z-[80] -mt-5 -ml-5 size-10 rounded-full border border-white mix-blend-difference" />
-      <div ref={label} className="cursor-el pointer-events-none fixed top-0 left-0 z-[80] -mt-11 -ml-11 grid size-22 scale-0 place-items-center rounded-full bg-orange text-xs font-medium tracking-wide text-white uppercase" />
+      {/* pixel target reticle: four corner brackets (difference blend keeps it visible on any colour) */}
+      <div ref={ring} className="cursor-el pointer-events-none fixed top-0 left-0 z-[80] -mt-5 -ml-5 size-10 mix-blend-difference">
+        {["top-0 left-0 border-t-2 border-l-2", "top-0 right-0 border-t-2 border-r-2", "bottom-0 left-0 border-b-2 border-l-2", "right-0 bottom-0 border-r-2 border-b-2"].map((c) => (
+          <i key={c} className={`absolute size-3 border-white ${c}`} />
+        ))}
+      </div>
+      <div
+        ref={label}
+        className="cursor-el pointer-events-none fixed top-0 left-0 z-[80] -mt-11 -ml-11 grid size-22 scale-0 place-items-center border-2 border-white bg-orange text-center font-pixel text-[10px] text-white uppercase shadow-[4px_4px_0_#0a0a0a]"
+      />
       <div ref={hand} aria-hidden className="group/hand cursor-el pointer-events-none fixed top-0 left-0 z-[82] -mt-4.5 -ml-4.5 size-9 scale-0 drop-shadow-[2px_2px_0_#fb5500]">
         <Sprite art={OPEN} className="size-full animate-[tug_1.1s_ease-in-out_infinite] group-data-[grab]/hand:hidden" />
         <Sprite art={FIST} className="hidden size-full group-data-[grab]/hand:block" />
       </div>
-      <div ref={dot} className="cursor-el pointer-events-none fixed top-0 left-0 z-[81] -mt-1 -ml-1 size-2 rounded-full bg-white mix-blend-difference" />
+      <div ref={dot} className="cursor-el pointer-events-none fixed top-0 left-0 z-[81] -mt-1 -ml-1 size-2 bg-white mix-blend-difference" />
     </>
   );
 }
