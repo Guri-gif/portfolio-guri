@@ -640,7 +640,8 @@ function Machine({ index, onPrev, onNext, onSelect, fontsReady, tier }: Props & 
       L.shown = index;
       L.switchedAt = now;
     }
-    if ((L.acc += dt) > 1 / 30 && fontsReady) {
+    // redrawn every frame, so it never waits on font loading: it picks up the pixel fonts the moment they arrive
+    if ((L.acc += dt) > 1 / 30) {
       L.acc = 0;
       const map = screenMat.current!.map!;
       const glitch = Math.max(0, 1 - (now - L.switchedAt) / 0.35);
@@ -929,7 +930,9 @@ export default function Scene(props: Props) {
   useEffect(() => {
     const io = new IntersectionObserver(([e]) => setVisible(e.isIntersecting));
     io.observe(wrap.current!);
-    Promise.all(
+    // allSettled, not all: next/font's metric fallback faces are `local("Arial")`, which doesn't exist on
+    // Android, so load() rejects there even though the pixel fonts themselves loaded fine
+    Promise.allSettled(
       ["--font-silkscreen", "--font-pixelify"].map((v) => document.fonts.load(`40px ${font(v)}`)),
     ).then(() => setFontsReady(true));
     return () => io.disconnect();
