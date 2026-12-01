@@ -8,7 +8,7 @@
 //   data-cursor="Label"  custom cursor shows a label over this element ("hand" = pixel grab hand)
 //   data-marquee         track loops horizontally, speed follows scroll velocity
 //   data-proximity       letters ([data-letter]) thicken and lift near the cursor
-// Plus a pixel reticle cursor and an 8-bit spark trail behind it (fine pointers, motion allowed).
+// Plus a pixel reticle cursor and an orange glyph trail behind it (fine pointers, motion allowed).
 // Plus Lenis smooth scroll (synced to GSAP ScrollTrigger) and a scroll progress bar.
 
 import gsap from "gsap";
@@ -151,8 +151,8 @@ export function Fx() {
         gsap.to(dot.current, { opacity: grab ? 0 : 1, duration: 0.2 });
       };
 
-      // 8-bit spark trail: chunky squares snapped to a 3px grid pop up, fall with gravity, shrink in
-      // steps and flip orange → yellow as they burn out. The rAF loop only runs while sparks are alive.
+      // ASCII glyph trail: one canvas, particles flicker through glyphs, drift and fade.
+      // The rAF loop only runs while particles are alive.
       const cv = trail.current!;
       const ctx = cv.getContext("2d")!;
       const fit = () => {
@@ -163,43 +163,46 @@ export function Fx() {
       };
       fit();
       addEventListener("resize", fit);
-      const PX = 3;
-      const snap = (v: number) => Math.round(v / PX) * PX;
-      type P = { x: number; y: number; vx: number; vy: number; born: number; s: number };
+      const mono = getComputedStyle(document.documentElement).getPropertyValue("--font-pixelify");
+      const TRAIL = "@A0D:.\\/|*#%&$<>+=";
+      const glyph = () => TRAIL[(Math.random() * TRAIL.length) | 0];
+      type P = { x: number; y: number; vx: number; vy: number; born: number; ch: string };
       const ps: P[] = [];
       let lastX = -99;
       let lastY = -99;
       let raf = 0;
       const draw = (now: number) => {
         ctx.clearRect(0, 0, innerWidth, innerHeight);
+        ctx.font = `11px ${mono}`;
+        ctx.fillStyle = "#fb5500";
         for (let i = ps.length - 1; i >= 0; i--) {
           const p = ps[i];
-          const age = (now - p.born) / 650;
+          const age = (now - p.born) / 750;
           if (age >= 1) {
             ps.splice(i, 1);
             continue;
           }
-          p.vy += 0.09; // gravity
           p.x += p.vx;
           p.y += p.vy;
-          const w = PX * Math.max(1, Math.ceil(p.s * (1 - age))); // shrinks 3 → 2 → 1 cells, no smooth fade
-          ctx.fillStyle = age < 0.45 ? "#fb5500" : "#f2c230";
-          ctx.fillRect(snap(p.x) - w / 2, snap(p.y) - w / 2, w, w);
+          if (Math.random() < 0.18) p.ch = glyph(); // flicker
+          ctx.globalAlpha = 1 - age * age;
+          ctx.fillText(p.ch, p.x, p.y);
         }
+        ctx.globalAlpha = 1;
         raf = ps.length ? requestAnimationFrame(draw) : 0;
       };
       const spawnTrail = (x: number, y: number) => {
-        if (reduce || Math.hypot(x - lastX, y - lastY) < 8) return;
+        if (reduce || Math.hypot(x - lastX, y - lastY) < 7) return;
         lastX = x;
         lastY = y;
         for (let k = 0; k < 2; k++)
           ps.push({
-            x: x + (Math.random() - 0.5) * 12,
-            y: y + (Math.random() - 0.5) * 12 + 6,
-            vx: (Math.random() - 0.5) * 1.4,
-            vy: -0.5 - Math.random() * 0.9, // pop up, then fall
+            x: x + (Math.random() - 0.5) * 14,
+            y: y + (Math.random() - 0.5) * 14 + 10,
+            vx: (Math.random() - 0.5) * 0.5,
+            vy: 0.15 + Math.random() * 0.35,
             born: performance.now(),
-            s: Math.random() < 0.5 ? 2 : 3,
+            ch: glyph(),
           });
         if (ps.length > 160) ps.splice(0, ps.length - 160);
         if (!raf) raf = requestAnimationFrame(draw);
@@ -292,7 +295,7 @@ export function Fx() {
     <>
       <SoundToggle />
       <div ref={bar} className="pointer-events-none fixed inset-x-0 top-0 z-[70] h-1.5 origin-left scale-x-0 bg-[repeating-linear-gradient(90deg,var(--color-orange)_0_12px,transparent_12px_16px)]" />
-      {/* 8-bit spark trail (no blend mode, so it stays brand orange everywhere) */}
+      {/* orange glyph trail (no blend mode, so it stays brand orange everywhere) */}
       <canvas ref={trail} aria-hidden className="cursor-el pointer-events-none fixed inset-0 z-[79] h-full w-full" />
       {/* pixel target reticle: four corner brackets (difference blend keeps it visible on any colour) */}
       <div ref={ring} className="cursor-el pointer-events-none fixed top-0 left-0 z-[80] -mt-5 -ml-5 size-10 mix-blend-difference">

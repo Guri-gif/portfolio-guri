@@ -1,178 +1,248 @@
-// Live CRT screen for the 3D console: one animated mini-scene per project, drawn to a 2D canvas
-// every frame and uploaded as the screen texture. Pure canvas code, no three.js.
+// Live CRT screen for the 3D console: each project plays as a tiny arcade game, drawn to a 2D canvas
+// every frame and uploaded as the screen texture. Pure canvas code, no three.js. Every scene is a pure
+// function of time, so there is no game state to keep in sync.
 import { projects } from "./data";
+import { HEART, type Art } from "./pixel";
 
 export const SW = 1024;
 export const SH = 690;
 const ORANGE = "#fb5500";
+const YELLOW = "#f2c230";
+const GREEN = "#4ade80";
 const DIM = "rgba(255,255,255,0.35)";
+const TOP = 170; // play area, between the HUD and the caption
+const BOTTOM = 575;
 
 type Fonts = { pixel: string; mono: string };
 type Scene = (c: CanvasRenderingContext2D, t: number, f: Fonts) => void;
 
 const ease = (x: number) => x * x * (3 - 2 * x);
+const pad = (n: number, len: number) => String(n).padStart(len, "0");
 
-/** Flight search: dotted map, arc between airports, plane flying it, departure board. */
+/** Pixel art at `s` px per pixel ("." = empty). */
+function sprite(c: CanvasRenderingContext2D, art: Art, x: number, y: number, s: number) {
+  art.rows.forEach((r, j) => {
+    for (let i = 0; i < r.length; i++) {
+      if (r[i] === ".") continue;
+      c.fillStyle = art.palette[r[i]];
+      c.fillRect(Math.round(x + i * s), Math.round(y + j * s), s, s);
+    }
+  });
+}
+
+/** Text with an optional hard drop shadow (arcade title style). */
+function text(c: CanvasRenderingContext2D, s: string, x: number, y: number, font: string, color: string, align: CanvasTextAlign = "left", shadow?: string) {
+  c.font = font;
+  c.textAlign = align;
+  if (shadow) {
+    c.fillStyle = shadow;
+    c.fillText(s, x + 4, y + 4);
+  }
+  c.fillStyle = color;
+  c.fillText(s, x, y);
+  c.textAlign = "left";
+}
+
+/** "+100"-style score popup; `life` 0..1 rises and fades. */
+function pop(c: CanvasRenderingContext2D, s: string, x: number, y: number, life: number, f: Fonts) {
+  if (life <= 0 || life >= 1) return;
+  c.globalAlpha = 1 - life;
+  text(c, s, x, y - life * 44, `22px ${f.pixel}`, YELLOW, "center", "#000");
+  c.globalAlpha = 1;
+}
+
+/** Three-layer parallax pixel starfield scrolling left. */
+function stars(c: CanvasRenderingContext2D, t: number, speed: number) {
+  for (let i = 0; i < 60; i++) {
+    const layer = i % 3;
+    const x = SW - ((i * 137 + t * (layer + 1) * 40 * speed) % (SW + 10));
+    c.fillStyle = ["rgba(140,130,255,0.35)", "rgba(255,255,255,0.4)", "rgba(255,255,255,0.85)"][layer];
+    c.fillRect(Math.round(x), TOP + ((i * 71) % (BOTTOM - TOP)), layer === 2 ? 4 : 3, layer === 2 ? 4 : 3);
+  }
+}
+
+/** Spinning pixel coin: the face squashes as it turns. */
+function coin(c: CanvasRenderingContext2D, x: number, y: number, t: number) {
+  const w = Math.max(4, Math.round(Math.abs(Math.cos(t * 6)) * 24));
+  c.fillStyle = "#c98f00";
+  c.fillRect(x - w / 2, y - 12, w, 24);
+  c.fillStyle = YELLOW;
+  c.fillRect(x - w / 2 + 3, y - 9, Math.max(2, w - 6), 18);
+}
+
+const PLANE: Art = {
+  palette: { W: "#ffffff", O: ORANGE, B: "#4d8fe0" },
+  rows: ["O...............", "OO..............", "OOO.............", "WWWWWWWWWWWWBB..", "WWWWWWWWWWWWWWWW", ".WWWWWWWWWWWWWW.", ".....OOOO.......", "......OO........"],
+};
+const ENVELOPE: Art = {
+  palette: { W: "#ffffff", O: ORANGE },
+  rows: ["WWWWWWWWWW", "WOWWWWWWOW", "WWOWWWWOWW", "WWWOWWOWWW", "WWWWOOWWWW", "WWWWWWWWWW", "WWWWWWWWWW"],
+};
+const TICKET: Art = {
+  palette: { O: ORANGE, W: "#ffffff" },
+  rows: ["OOOOOOOOOOOO", "OWWWWOWWWWWO", ".WWWWOWWWWW.", "OWWWWOWWWWWO", "OOOOOOOOOOOO"],
+};
+
+/** FLIGHTS: side-scrolling run from DEL to DXB over a pixel city, grabbing coins, with a route meter. */
 const flights: Scene = (c, t, f) => {
-  c.fillStyle = "rgba(255,255,255,0.12)";
-  for (let x = 40; x < SW; x += 28) for (let y = 170; y < 560; y += 28) c.fillRect(x, y, 3, 3);
-  const A = { x: 190, y: 480 };
-  const B = { x: 830, y: 260 };
-  const C = { x: 470, y: 120 };
-  const at = (u: number) => ({
-    x: (1 - u) ** 2 * A.x + 2 * (1 - u) * u * C.x + u * u * B.x,
-    y: (1 - u) ** 2 * A.y + 2 * (1 - u) * u * C.y + u * u * B.y,
+  stars(c, t, 1.4);
+  for (let i = 0; i < 4; i++) {
+    const x = SW - ((i * 300 + t * (60 + i * 15)) % (SW + 200));
+    const y = 250 + ((i * 83) % 200);
+    c.fillStyle = "rgba(255,255,255,0.08)";
+    c.fillRect(x, y, 108, 24);
+    c.fillRect(x + 24, y - 18, 54, 18);
+    c.fillRect(x + 12, y + 24, 72, 12);
+  }
+  // scrolling skyline with blinking windows
+  const BW = 48;
+  for (let i = 0; i < 26; i++) {
+    const h = 30 + ((i * 37) % 70);
+    const x = Math.round((((i * BW - t * 90) % (26 * BW)) + 26 * BW) % (26 * BW)) - BW;
+    c.fillStyle = "#1f1b3d";
+    c.fillRect(x, BOTTOM - h, BW - 6, h);
+    c.fillStyle = (i + Math.floor(t * 2)) % 4 ? "rgba(242,194,48,0.55)" : "rgba(251,85,0,0.75)";
+    for (let wy = BOTTOM - h + 10; wy < BOTTOM - 10; wy += 18) c.fillRect(x + 12, wy, 6, 6);
+  }
+
+  const CYCLE = 8;
+  const u = (t % CYCLE) / CYCLE;
+  // route meter
+  text(c, "DEL", 56, TOP + 34, `24px ${f.pixel}`, "#fff");
+  text(c, "DXB", SW - 56, TOP + 34, `24px ${f.pixel}`, "#fff", "right");
+  const m0 = 150;
+  const seg = (SW - 300) / 24;
+  for (let k = 0; k < 24; k++) {
+    c.fillStyle = k / 24 < u ? ORANGE : "rgba(255,255,255,0.15)";
+    c.fillRect(m0 + k * seg, TOP + 16, seg - 6, 14);
+  }
+  text(c, `${pad(Math.round(u * 2190), 4)} KM`, SW / 2, TOP + 62, `18px ${f.pixel}`, DIM, "center");
+
+  // plane + coins along its path (a coin sits where the plane will be when it passes)
+  const px = 100 + u * 700;
+  const path = (time: number) => 330 + Math.sin(time * 2.2) * 40;
+  const py = path(t);
+  [260, 390, 520, 650, 780].forEach((cx, k) => {
+    const cy = path(t - u * CYCLE + ((cx - 100) / 700) * CYCLE) + 20;
+    const nose = px + 80;
+    if (nose < cx) coin(c, cx, cy, t + k);
+    else pop(c, "+100", cx, cy, (nose - cx) / 120, f);
   });
-  c.setLineDash([10, 12]);
-  c.lineDashOffset = -t * 40;
-  c.strokeStyle = DIM;
-  c.lineWidth = 3;
-  c.beginPath();
-  c.moveTo(A.x, A.y);
-  c.quadraticCurveTo(C.x, C.y, B.x, B.y);
-  c.stroke();
-  c.setLineDash([]);
-  const u = ease((t * 0.22) % 1);
-  for (let k = 12; k > 0; k--) {
-    const p = at(Math.max(0, u - k * 0.012));
-    c.fillStyle = `rgba(251,85,0,${0.5 - k * 0.04})`;
-    c.fillRect(p.x - 3, p.y - 3, 6, 6);
-  }
-  const p = at(u);
-  const q = at(Math.min(1, u + 0.01));
-  c.save();
-  c.translate(p.x, p.y);
-  c.rotate(Math.atan2(q.y - p.y, q.x - p.x));
-  c.fillStyle = "#fff";
-  c.beginPath();
-  c.moveTo(22, 0);
-  c.lineTo(-14, -14);
-  c.lineTo(-6, 0);
-  c.lineTo(-14, 14);
-  c.closePath();
-  c.fill();
-  c.restore();
-  for (const [pt, code] of [
-    [A, "DEL"],
-    [B, "DXB"],
-  ] as const) {
-    c.fillStyle = ORANGE;
-    c.beginPath();
-    c.arc(pt.x, pt.y, 9 + Math.sin(t * 4) * 2, 0, 7);
-    c.fill();
-    c.fillStyle = "#fff";
-    c.font = `30px ${f.pixel}`;
-    c.fillText(code, pt.x - 30, pt.y + 48);
-  }
-  c.font = `22px ${f.mono}`;
-  c.fillStyle = Math.floor(t * 2) % 2 ? "#4ade80" : DIM;
-  c.fillText("● ON TIME", 760, 520);
+  const flick = Math.floor(t * 16) % 2;
+  c.fillStyle = flick ? ORANGE : YELLOW;
+  c.fillRect(px - 12 - flick * 8, py + 18, 12 + flick * 8, 10);
+  sprite(c, PLANE, px, py, 5);
+  if (u > 0.9 && Math.floor(t * 6) % 2) text(c, "LANDED! +500", SW / 2, TOP + 130, `40px ${f.pixel}`, GREEN, "center", "#000");
 };
 
-/** CRM pipeline: cards hop LEAD → QUOTED → BOOKED. */
+/** CRM: lead catcher. Leads fall, the CRM tray never misses (it is where each lead will land). */
 const crm: Scene = (c, t, f) => {
-  const cols = ["LEAD", "QUOTED", "BOOKED"];
-  const x0 = 60;
-  const cw = 290;
-  cols.forEach((name, i) => {
-    c.fillStyle = "rgba(255,255,255,0.05)";
-    c.fillRect(x0 + i * (cw + 20), 170, cw, 390);
-    c.fillStyle = i === 2 ? "#4ade80" : DIM;
-    c.font = `22px ${f.mono}`;
-    c.fillText(name, x0 + i * (cw + 20) + 16, 202);
-  });
-  for (let k = 0; k < 6; k++) {
-    const pos = (t * 0.35 + k * 0.5) % 3;
-    const col = Math.floor(pos);
-    const hop = ease(Math.max(0, (pos - col - 0.8) / 0.2)); // last 20% of each stage = moving
-    const x = x0 + (col + (col < 2 ? hop : 0)) * (cw + 20) + 16;
-    const y = 225 + (k % 3) * 108 - Math.sin(hop * Math.PI) * 30;
-    c.fillStyle = col === 2 ? "rgba(74,222,128,0.18)" : "rgba(255,255,255,0.1)";
-    c.fillRect(x, y, cw - 32, 88);
-    c.fillStyle = [ORANGE, "#4d8fe0", "#f2c230"][k % 3];
-    c.fillRect(x, y, 6, 88);
-    c.fillStyle = "rgba(255,255,255,0.7)";
-    c.fillRect(x + 22, y + 22, 150 - (k % 2) * 40, 12);
-    c.fillStyle = "rgba(255,255,255,0.3)";
-    c.fillRect(x + 22, y + 50, 90, 10);
-    if (col === 2) {
-      c.fillStyle = "#4ade80";
-      c.font = `30px ${f.pixel}`;
-      c.fillText("✓", x + cw - 80, y + 56);
-    }
+  stars(c, t, 0.4);
+  const FALL = 2.4;
+  const N = 4;
+  const tray = (time: number) => SW / 2 + Math.sin(time * 0.9) * 330 + Math.sin(time * 2.3) * 40;
+  const y0 = TOP + 70;
+  const y1 = BOTTOM - 60;
+  for (let k = 0; k < N; k++) {
+    const ph = (t / FALL + k / N) % 1;
+    if (ph < 0.25) pop(c, "+1 BOOKED", tray(t - ph * FALL), y1, ph / 0.25, f); // last catch
+    if (ph > 0.96) continue;
+    const x = tray(t + (1 - ph) * FALL); // its landing spot
+    sprite(c, ENVELOPE, x - 25, y0 + ph * (y1 - y0 - 35), 5);
   }
+  const tx = tray(t);
+  c.fillStyle = ORANGE;
+  c.fillRect(tx - 80, y1 + 4, 160, 26);
+  c.fillRect(tx - 80, y1 - 8, 12, 12);
+  c.fillRect(tx + 68, y1 - 8, 12, 12);
+  text(c, "CRM", tx, y1 + 25, `20px ${f.pixel}`, "#fff", "center");
+  text(c, "LEADS 10K+", 56, TOP + 34, `22px ${f.pixel}`, DIM);
+  text(c, `BOOKED ${pad(Math.floor((t / FALL) * N) % 10000, 4)}`, SW - 56, TOP + 34, `22px ${f.pixel}`, GREEN, "right");
 };
 
-/** Wallet: balance counter, live bar chart, transaction ticker. */
+/** ADMIN: coin stacker. Wallet balance as the score, stacks of coins, top-ups dropping in, ledger as a hi-score table. */
 const wallet: Scene = (c, t, f) => {
+  stars(c, t, 0.3);
   const bal = 248_000 + Math.floor((t * 1373) % 50_000);
-  c.fillStyle = DIM;
-  c.font = `22px ${f.mono}`;
-  c.fillText("WALLET BALANCE", 60, 200);
-  c.fillStyle = "#fff";
-  c.font = `64px ${f.pixel}`;
-  c.fillText(`₹${bal.toLocaleString("en-IN")}`, 60, 270);
-  for (let i = 0; i < 14; i++) {
-    const h = 50 + 120 * Math.abs(Math.sin(t * 1.3 + i * 0.55));
-    c.fillStyle = i === 13 ? ORANGE : "rgba(255,255,255,0.25)";
-    c.fillRect(60 + i * 36, 550 - h, 24, h);
-  }
-  const rows = ["+ 12,400  Sub-agency A", "−  8,150  Booking #2041", "+  5,000  Top-up", "−  3,920  Booking #2042", "+ 18,000  Sub-agency B"];
-  c.save();
-  c.beginPath();
-  c.rect(600, 330, 380, 230);
-  c.clip();
-  const off = (t * 30) % 60;
-  rows.concat(rows).forEach((r, i) => {
-    const y = 360 + i * 60 - off;
-    c.fillStyle = r.startsWith("+") ? "#4ade80" : "rgba(255,255,255,0.6)";
-    c.font = `22px ${f.mono}`;
-    c.fillText(r, 612, y);
-  });
-  c.restore();
-};
-
-/** Automation: pulse runs Lead → Verify → Ticket → Notify, each node checks off. */
-const leads: Scene = (c, t, f) => {
-  const names = ["LEAD", "PAY ✓", "TICKET", "NOTIFY"];
-  const xs = [150, 390, 630, 870];
-  const y = 360;
-  const phase = (t * 0.6) % 5; // 4 hops + 1 beat of "all done"
-  c.lineWidth = 4;
-  for (let i = 0; i < 3; i++) {
-    c.strokeStyle = phase > i + 1 ? ORANGE : "rgba(255,255,255,0.2)";
-    c.beginPath();
-    c.moveTo(xs[i] + 52, y);
-    c.lineTo(xs[i + 1] - 52, y);
-    c.stroke();
-    if (phase > i && phase < i + 1) {
-      const px = xs[i] + 52 + (xs[i + 1] - xs[i] - 104) * ease(phase - i);
-      c.fillStyle = "#fff";
-      c.beginPath();
-      c.arc(px, y, 10, 0, 7);
-      c.fill();
+  text(c, "WALLET", 60, TOP + 34, `22px ${f.pixel}`, DIM);
+  text(c, `INR ${bal.toLocaleString("en-IN")}`, 60, TOP + 92, `48px ${f.pixel}`, "#fff", "left", "#6b2400");
+  const base = BOTTOM - 8;
+  const height = (i: number) => 2 + Math.floor(7 * Math.abs(Math.sin(t * 0.7 + i * 0.6)));
+  for (let i = 0; i < 9; i++) {
+    for (let j = 0; j < height(i); j++) {
+      const x = 60 + i * 56;
+      const y = base - (j + 1) * 16;
+      c.fillStyle = "#c98f00";
+      c.fillRect(x, y, 44, 14);
+      c.fillStyle = i === 8 ? ORANGE : YELLOW;
+      c.fillRect(x, y, 44, 9);
+      c.fillStyle = "rgba(255,255,255,0.5)";
+      c.fillRect(x + 6, y + 2, 10, 3);
     }
   }
-  xs.forEach((x, i) => {
-    const lit = phase > i;
-    c.fillStyle = lit ? ORANGE : "rgba(255,255,255,0.08)";
-    c.beginPath();
-    c.arc(x, y, 48 + (lit && phase < i + 1 ? Math.sin(t * 12) * 3 : 0), 0, 7);
-    c.fill();
-    c.fillStyle = "#fff";
-    c.font = `34px ${f.pixel}`;
-    c.textAlign = "center";
-    c.fillText(lit ? "✓" : String(i + 1), x, y + 12);
-    c.font = `22px ${f.mono}`;
-    c.fillStyle = lit ? "#fff" : DIM;
-    c.fillText(names[i], x, y + 100);
-    c.textAlign = "left";
+  // a top-up coin drops onto a stack
+  const ph = (t / 1.2) % 1;
+  const col = Math.floor(t / 1.2) % 9;
+  const landY = base - (height(col) + 1) * 16;
+  if (ph < 0.8) coin(c, 60 + col * 56 + 22, TOP + 130 + (landY - TOP - 130) * ease(ph / 0.8), t);
+  else pop(c, "TOP-UP!", 60 + col * 56 + 22, landY, (ph - 0.8) / 0.2, f);
+
+  text(c, "HIGH SCORES", 620, TOP + 150, `20px ${f.pixel}`, ORANGE);
+  const rows = [
+    ["1ST", "SUB-AGENCY A", "+12,400"],
+    ["2ND", "SUB-AGENCY B", "+18,000"],
+    ["3RD", "TOP-UP", "+5,000"],
+    ["4TH", "BOOKING 2041", "-8,150"],
+    ["5TH", "BOOKING 2042", "-3,920"],
+  ];
+  const lit = Math.floor(t * 1.5) % rows.length;
+  rows.forEach(([rank, name, amt], i) => {
+    const y = TOP + 192 + i * 38;
+    text(c, i === lit ? "▶" : rank, 620, y, `18px ${f.pixel}`, i === lit ? YELLOW : DIM);
+    text(c, name, 690, y, `18px ${f.mono}`, i === lit ? "#fff" : "rgba(255,255,255,0.65)");
+    text(c, amt, SW - 50, y, `18px ${f.pixel}`, amt.startsWith("+") ? GREEN : "rgba(255,255,255,0.65)", "right");
   });
-  if (phase > 4) {
-    c.fillStyle = "#4ade80";
-    c.font = `24px ${f.mono}`;
-    c.fillText("✓ ticket issued · customer notified", 300, 230);
+};
+
+/** LEADS: ticket rides a conveyor through LEAD → PAY → TICKET → NOTIFY; each station stamps it for a combo. */
+const leads: Scene = (c, t, f) => {
+  stars(c, t, 0.3);
+  const names = ["LEAD", "PAY", "TICKET", "NOTIFY"];
+  const xs = [170, 400, 630, 860];
+  const beltY = 470;
+  c.fillStyle = "#2a2640";
+  c.fillRect(60, beltY, SW - 120, 26);
+  c.fillStyle = "rgba(255,255,255,0.18)";
+  for (let x = 60 + ((t * 120) % 40); x < SW - 80; x += 40) c.fillRect(x, beltY + 8, 20, 10);
+  c.fillStyle = "#4a4566";
+  for (let x = 80; x < SW - 60; x += 80) c.fillRect(x, beltY + 26, 16, 16);
+
+  const phase = (t * 0.6) % 5; // 4 stations + 1 beat of "all done"
+  const seg = Math.floor(phase);
+  const local = phase - seg;
+  xs.forEach((x, i) => {
+    const done = phase > i + 0.2;
+    const stamping = phase > i && phase < i + 0.4;
+    c.fillStyle = stamping ? (Math.floor(t * 14) % 2 ? YELLOW : ORANGE) : done ? ORANGE : "#1f1b3d";
+    c.fillRect(x - 60, beltY - 130, 120, 90);
+    c.strokeStyle = "#fff";
+    c.lineWidth = 4;
+    c.strokeRect(x - 60, beltY - 130, 120, 90);
+    c.fillStyle = done ? GREEN : "rgba(255,255,255,0.2)";
+    c.fillRect(x - 8, beltY - 146, 16, 12); // status lamp
+    text(c, done ? "✓" : String(i + 1), x, beltY - 70, `34px ${f.pixel}`, "#fff", "center");
+    text(c, names[i], x, beltY - 160, `20px ${f.pixel}`, done ? "#fff" : DIM, "center");
+    if (stamping) pop(c, "+250", x, beltY - 195, (phase - i) / 0.4, f);
+  });
+  if (seg < 4) {
+    const from = xs[seg];
+    const to = seg < 3 ? xs[seg + 1] : SW + 100;
+    const tx = local < 0.4 ? from : from + (to - from) * ease((local - 0.4) / 0.6);
+    sprite(c, TICKET, tx - 36, beltY - 30, 6);
   }
+  const combo = xs.filter((_, i) => phase > i + 0.2).length;
+  if (combo) text(c, `COMBO x${combo}`, 56, TOP + 34, `24px ${f.pixel}`, YELLOW, "left", "#000");
+  if (phase > 4 && Math.floor(t * 6) % 2) text(c, "TICKET ISSUED! +1000", SW / 2, TOP + 90, `38px ${f.pixel}`, GREEN, "center", "#000");
 };
 
 const SCENES: Scene[] = [flights, crm, wallet, leads];
@@ -216,37 +286,30 @@ export function drawScreen(
 ) {
   const p = projects[index];
   c.textBaseline = "alphabetic";
-  c.fillStyle = "#141414";
+  c.fillStyle = "#0b0a1a";
   c.fillRect(0, 0, SW, SH);
 
-  // header: title, project index, credit counter
-  c.fillStyle = "#fff";
-  c.font = `64px ${f.pixel}`;
-  c.fillText(`${p.screen}.`, 56, 112);
-  c.fillStyle = ORANGE;
-  c.fillRect(58, 132, 90, 8);
-  c.font = `24px ${f.mono}`;
-  c.fillStyle = DIM;
-  c.textAlign = "right";
-  c.fillText(`0${index + 1}/0${projects.length}`, SW - 56, 100);
-  c.font = `22px ${f.pixel}`;
-  c.fillStyle = arcade.coinFlash > 0 && Math.floor(t * 12) % 2 ? ORANGE : DIM;
-  c.fillText(`CREDIT ${String(arcade.credits).padStart(2, "0")}`, SW - 56, 136);
-  c.textAlign = "left";
+  // HUD: score, hi-score, credits
+  text(c, "1UP", 56, 56, `22px ${f.pixel}`, ORANGE);
+  text(c, pad((Math.floor(t * 53) + index * 2500) % 1e6, 6), 124, 56, `22px ${f.pixel}`, "#fff");
+  text(c, "HI 042069", SW / 2, 56, `22px ${f.pixel}`, DIM, "center");
+  text(c, `CREDIT ${pad(arcade.credits, 2)}`, SW - 56, 56, `22px ${f.pixel}`, arcade.coinFlash > 0 && Math.floor(t * 12) % 2 ? ORANGE : DIM, "right");
+  // title, stage and lives
+  text(c, `${p.screen}.`, 56, 132, `60px ${f.pixel}`, "#fff", "left", "#6b2400");
+  text(c, `STAGE ${index + 1}-${projects.length}`, SW - 56, 100, `20px ${f.pixel}`, DIM, "right");
+  for (let k = 0; k < 3; k++) sprite(c, HEART, SW - 56 - 36 - k * 44, 112, 4);
+  c.fillStyle = "rgba(255,255,255,0.15)";
+  for (let x = 56; x < SW - 56; x += 24) c.fillRect(x, 154, 12, 4);
 
   SCENES[index](c, t, f);
 
   // footer: caption + blinking block cursor, or an INSERT COIN nag when idle
   if (arcade.idle) {
-    if (Math.floor(t * 2) % 2) {
-      c.font = `30px ${f.pixel}`;
-      c.fillStyle = ORANGE;
-      c.fillText("INSERT COIN ◂", 56, 632);
-    }
+    if (Math.floor(t * 2) % 2) text(c, "INSERT COIN ◂", 56, 632, `30px ${f.pixel}`, ORANGE);
   } else {
     c.font = `26px ${f.mono}`;
     c.fillStyle = "rgba(255,255,255,0.75)";
-    const cap = `> ${p.name} · ${p.metric}`;
+    const cap = `▶ ${p.name} · ${p.metric}`;
     c.fillText(cap, 56, 630);
     if (Math.floor(t * 2) % 2) c.fillRect(56 + c.measureText(cap).width + 8, 608, 14, 26);
   }
